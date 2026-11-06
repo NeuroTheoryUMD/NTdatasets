@@ -85,7 +85,6 @@ class MultiClouds(SensoryBase):
         #    assert preload, "Cannot pre-time-embed without preloading."
         self.time_embed = None  # not set
         #self.preload = preload
-
         self.Nexpts = len(filenames)
 
         self.upsample = 1
@@ -184,22 +183,6 @@ class MultiClouds(SensoryBase):
                         print("  Disjoint data exists with this eye_config -- trunctating to first section.")
                         self.tranges[ee] = self.tranges[ee][range(tbreaks[0]+1)]
             
-            #if self.include_MUs:
-            #    self.fileNC[ff] = self.file_info[ff]['NSUs'] + self.file_info[ff]['NMUs']
-            #else:
-            #    self.fileNC[ff] = self.file_info[ff]['NSUs']
-
-            # Consolidate valid t-ranges based on binocular choice
-
-            # Make one long block-list -- this is now down in assemble_robs()
-            #NBLK = self.file_info[ff]['trial_info'].shape[0]
-            #for bb in range(NBLK):
-            #    self.block_inds.append( 
-            #        tcount + np.arange(self.file_info[ff]['trial_info'][bb, 0], self.file_info[ff]['trial_info'][bb, 1]) )
-            #self.fileNBLK[ff] = self.file_info[ff]['trial_info'].shape[0]
-            #self.file_blkstart[ff] = blkcount
-            #blkcount += NBLK
-
             self.exptNT[ee] = len(self.tranges[ee])
             self.expt_tstart[ee] = tcount
             tcount += self.exptNT[ee]
@@ -246,29 +229,23 @@ class MultiClouds(SensoryBase):
         # Assemble current list of fixations
         self.sacc_inds = [None]*self.Nexpts
         self.stim_shifts = [None]*self.Nexpts
-        #to_assemble = True
+
         for ff in range(self.Nexpts):
             sacc_inds = np.array(self.fhandles[ff]['sacc_inds'], dtype=np.int64)
             if len(sacc_inds) < 2: # assume its no good
                 sacc_inds = None
-                #to_assemble = False
             else:
                 if len(sacc_inds.shape) > 1:
                     sacc_inds[:, 0] += -1  # convert to python so range works
                 else:
                     sacc_inds = None
-                    #to_assemble = False
 
             self.sacc_inds[ff] = deepcopy(sacc_inds)
-
-        #if to_assemble:
-        #    self.assemble_saccade_inds()
 
         ### Set up train, val and test inds and blks
         self.crossval_setup(test_set=test_set, verbose=True)
         ### Build trivial stim so data can be accessed...
         self.assemble_stim( trivial_stim=True )
-        #self.assemble_spike_times()
     # END MultiClouds.__init__
 
     def read_file_info( self, file_n, filename ):
@@ -296,7 +273,7 @@ class MultiClouds(SensoryBase):
         NC = NSUs
         if self.includeMUs:
             NC += NMUs
-        channel_map = np.array(f['Robs_probe_ID'], dtype=int)[0, :]
+        channel_map = np.array(f['Robs_probe_ID'], dtype=int).squeeze()
         channel_ratings = np.array(f['Robs_rating'], dtype=int).squeeze()
         if (NMUs > 0) & self.includeMUs:
             channel_map = np.concatenate( 
@@ -333,12 +310,18 @@ class MultiClouds(SensoryBase):
         # Stim information
         fix_loc = np.array(f['fix_location'], dtype=int).squeeze()
         fix_size = np.array(f['fix_size'], dtype=int).squeeze()
-        stim_scale = np.array(f['stimscale'], dtype=int).squeeze()
+        #stim_scale = np.array(f['stimscale'], dtype=int).squeeze()
+        stim_scale = 1  #### FIX -- this disappeared
         stim_locsLP = np.array(f['stim_location'], dtype=int)
+        if 'primaryStimType' in f:
+            stim_type = ''.join(chr(int(c)) for c in f['primaryStimType'][()].ravel())  # imports strings correctly
+        else:
+            stim_type = 'ccloud'  # default unless specified
 
-        if len(stim_locsLP) == 1: # then list of arrays for some reason
+        if len(stim_locsLP) == 1: # then list of arrays 
             #print('  FILE_INFO: stim_locsLP list again -- ok but output check')
             stim_locsLP = stim_locsLP[0]
+
         stim_locsET = np.array(f['ETstim_location'], dtype=int)
         # Check validity 
         if stim_locsLP[0,0] == stim_locsLP[2,0]:
@@ -353,12 +336,16 @@ class MultiClouds(SensoryBase):
             stim_location_deltas = np.array(f['stim_location_deltas'], dtype=np.int64).T
         else:
             stim_location_deltas = None
-        if 'cloud_binary' in f:
+        if (stim_type == 'ccloud') and ('cloud_binary' in f):
             cloud_binary = np.array(f['cloud_binary'], dtype=np.int64).squeeze()
             # 0 = normal clouds, 1 = binary clouds, 2 = contrast-matched clouds
             #cloud_area = np.array(f['cloud_area'], dtype=np.int64)
-            cloud_scale = np.array(f['cloud_scale'], dtype=np.int64).squeeze()
-            cloud_info = np.concatenate( (cloud_binary[:,None], cloud_scale[:,None]), axis=1 )
+            
+            #### PUT BACK AS SOON AS DATASET FIXED ###### 
+            #cloud_scale = np.array(f['cloud_scale'], dtype=np.int64).squeeze()
+            #cloud_info = np.concatenate( (cloud_binary[:,None], cloud_scale[:,None]), axis=1 )
+            cloud_scale = np.array(f['cloud_scale'])  # to prevent dataset problem
+            cloud_info = None
         else:
             cloud_info = None
 
@@ -412,6 +399,7 @@ class MultiClouds(SensoryBase):
             'exptname': exptname,
             'NT': NT,
             'NC': NC,
+            'stim_type': stim_type,
             #'tmap': tmap, 
             #'trial_info': block_inds,  # begin/end of each trial in tmap -- might want to generate dynamically
             'blk_inds': blk_inds,  # begin/end of each trial in absolute trial time
@@ -467,6 +455,42 @@ class MultiClouds(SensoryBase):
         e_block_inds = np.array(e_block_inds, dtype=np.int64)   # num_included_trials x 2
         return e_block_inds, bmap
     # END MultiClouds.parse_trial_times_expt()
+
+    def consolidate_cells(self, expt_list=None):
+        """
+        Combined robs from expt_list into one set of cells, for example when hartleys and clouds for same cells are present
+        None means expt_list is all experiments (default)
+
+        Args:
+            expt_list (list): List of experiment indices to consolidate cells from.
+
+        Returns:
+            None, but serious dataset modification
+        """
+        if expt_list is None:
+            expt_list = np.arange(self.Nexpts)
+        assert len(expt_list) < 3, "Cant handle more than 2 expts for consolidation, for now?"
+
+        NCe = self.exptNC[expt_list[0]]
+        val_comb = True
+        for ii in range(1, len(expt_list)):
+            if self.exptNC[expt_list[ii]] != NCe:
+                val_comb = False
+        if val_comb:
+            print('  Consolidating %d cells from expts'%NCe, expt_list)
+        new_robs = deepcopy(self.robs[:, np.arange(NCe)])
+        new_dfs = deepcopy(self.dfs[:, np.arange(NCe)])
+        t0 = self.exptNT[expt_list[0]]
+        for ii in range(1, len(expt_list)):
+            new_robs[t0+np.arange(self.exptNT[expt_list[ii]]), :] = deepcopy(
+                self.robs[t0+np.arange(self.exptNT[expt_list[ii]]), :])[:, np.arange(ii*NCe, (ii+1)*NCe)]
+            new_dfs[t0+np.arange(self.exptNT[expt_list[ii]]), :] = deepcopy(
+                self.dfs[t0+np.arange(self.exptNT[expt_list[ii]]), :])[:, np.arange(ii*NCe, (ii+1)*NCe)]
+            self.cranges[expt_list[ii]] = deepcopy(self.cranges[expt_list[0]])
+            self.NC += -NCe
+        self.robs = new_robs
+        self.dfs = new_dfs
+    # END MultiClouds.consolidate_cells()
 
     def modify_included_cells(self, clists, expt_n=None, reset_cell_lists=False):
         """
@@ -854,7 +878,6 @@ class MultiClouds(SensoryBase):
             dfs = dfs[self.tranges[expt_n], :]
         #if dfs.shape[1] > len(self.cranges[expt_n]):
         #    dfs = dfs[:, self.cranges[expt_n]]
-
         assert dfs.shape[0] == len(self.tranges[expt_n]) #self.file_info[expt_n]['NT'], "DF file mismatch: wrong length"
         dfs = dfs[:, self.cranges[expt_n]]
 
@@ -945,7 +968,7 @@ class MultiClouds(SensoryBase):
         
         Args:
             expt_n (int): index of the experiment
-            which_stim (int or str): which stimulus to use
+            which_stim (int or str): which stimulus to use: ['et', 'hartley', otherwise uses laminar probe cloud]
             top_corner (list): top corner of the stimulus
             L (int): size of the stimulus
             time_embed (int): time embedding
@@ -963,6 +986,15 @@ class MultiClouds(SensoryBase):
         else:
             assert expt_n is not None, "BUILD_STIM: must specify expt_n"
         
+        stim_type = self.file_info[expt_n]['stim_type']
+        if stim_type == 'hartley':
+            # Generate Hartley from relevant parameters, however used below
+            from NTdatasets.conway.dataset_utils import make_hartley_from_params
+            hartley_params = np.array(self.fhandles[expt_n]['stim'][self.tranges[expt_n], ...], dtype=np.float32)
+            stim_scale = self.file_info[expt_n]['stim_scale']  # this is only relevant for Hartleys at the moment
+            # Create Hartley stim            
+            hartley_stim = make_hartley_from_params(hartley_params, scale=stim_scale, L=60)
+
         if self.file_info[expt_n]['stim_location_deltas'] is not None:
             stim_deltas = self.file_info[expt_n]['stim_location_deltas'][self.block_ranges[expt_n]]
             assert np.sum(abs(stim_deltas)) == 0, "BUILD_STIM: There are stim-deltas but not implemented yet."
@@ -989,17 +1021,26 @@ class MultiClouds(SensoryBase):
             if not isinstance(which_stim, int):
                 if which_stim in ['ET', 'et', 'stimET']:
                     which_stim=0
+                elif stim_type == 'hartley':
+                    assert which_stim.lower().__contains__('hart'), "Invalid which_stim type for Hartley stim"
+                    which_stim = 2
                 else:
-                    which_stim=1
+                    which_stim = 1
+
             if which_stim == 0:
                 print( "Stim #%d: using ET stimulus"%expt_n )
-                stim_tmp = np.array(self.fhandles[expt_n]['stimET'], dtype=np.int8)
+                stim_tmp = np.array(self.fhandles[expt_n]['stimET'][self.tranges[expt_n], ...], dtype=np.int8)
                 assert len(stim_tmp > 0), "No ET stimulus in this dataset"
                 #self.stim_pos = self.stim_locationET[:,0]
                 stim_pos = locsET[:,0]  # take first one -- should use other approach if many
-            else:
+            elif which_stim == 1:
                 print( "Stim #%d: using laminar probe stimulus"%expt_n )
-                stim_tmp = np.array(self.fhandles[expt_n]['stim'], dtype=np.int8)
+                stim_tmp = np.array(self.fhandles[expt_n]['stim'][self.tranges[expt_n], ...], dtype=np.int8)
+                stim_pos = locsLP[:,0]  # take first one -- should use other approach if many
+                #self.stim_pos = self.stim_location[:, 0]
+            else:
+                print( "Stim #%d: using Hartley stimulus"%expt_n )
+                stim_tmp = hartley_stim
                 stim_pos = locsLP[:,0]  # take first one -- should use other approach if many
                 #self.stim_pos = self.stim_location[:, 0]
 
@@ -1051,15 +1092,21 @@ class MultiClouds(SensoryBase):
             else:
                 num_clr = 3
     
-            # Read in stimuli
-            if (len((self.fhandles[expt_n]['stimET']).shape) == 1) or (np.min(self.fhandles[expt_n]['stimET'].shape) < 2):
-                stimET_base = None
-            else:
-                stimET_base = np.array(self.fhandles[expt_n]['stimET'][self.tranges[expt_n], ...], dtype=np.int8)
+            # Read in stimuli -- ET stimulus (if exists) is always cloud
+            stimET_base, locsET = None, None
+            if 'stimET' in self.fhandles[expt_n]:
+                locsET = self.file_info[expt_n]['stim_locsET']
+                if (len((self.fhandles[expt_n]['stimET']).shape) == 1) or (np.min(self.fhandles[expt_n]['stimET'].shape) < 2):
+                    stimET_base = None
+                else:
+                    stimET_base = np.array(self.fhandles[expt_n]['stimET'][self.tranges[expt_n], ...], dtype=np.int8)
             
-            locsET = self.file_info[expt_n]['stim_locsET']
-            stimLP_base = np.array(self.fhandles[expt_n]['stim'][self.tranges[expt_n], ...], dtype=np.int8)
+            # LP stimulus can be cloud or Hartley
             locsLP = self.file_info[expt_n]['stim_locsLP']
+            if stim_type == 'hartley':
+                stimLP_base = hartley_stim
+            else:
+                stimLP_base = np.array(self.fhandles[expt_n]['stim'][self.tranges[expt_n], ...], dtype=np.int8)
             sz = stimLP_base.shape
 
             # BINOCULAR STIMULUS 
@@ -1097,10 +1144,9 @@ class MultiClouds(SensoryBase):
                     if self.luminance_only:
                         if stimET_base is not None: 
                             stimET = stimET[:, 0, ...][:, None, ...]  # maintain 2nd dim (length 1)
-         
+
             NT = self.exptNT[expt_n]
             newstim = np.zeros( [NT, num_dim0, L, L], dtype=np.int8 )
-
             for ii in range(locsLP.shape[1]):
                 OVLP = self.rectangle_overlap_ranges(stim_pos, locsLP[:, ii])
                 if OVLP is not None:
@@ -1323,7 +1369,7 @@ class MultiClouds(SensoryBase):
         info_dict = {'RFcenters': RFcenters, 'nspks': nspks}
 
         if to_reshape:
-            stas = stas.reshape([len(lags), self.stim_dims[0],self.stim_dims[1],self.stim_dims[2],NC]).squeeze()
+            stas = stas.reshape([len(lags), self.stim_dims[0],self.stim_dims[1],self.stim_dims[2], NC]).squeeze()
         else:
             stas = stas.reshape([len(lags), -1, NC])
         if return_dict:
@@ -1331,7 +1377,6 @@ class MultiClouds(SensoryBase):
         else:
             return stas
     # END MultiClouds.calc_stas()
-
 
     @staticmethod
     def rectangle_overlap_ranges( A, B ):
