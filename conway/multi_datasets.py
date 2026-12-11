@@ -342,10 +342,9 @@ class MultiClouds(SensoryBase):
             #cloud_area = np.array(f['cloud_area'], dtype=np.int64)
             
             #### PUT BACK AS SOON AS DATASET FIXED ###### 
-            #cloud_scale = np.array(f['cloud_scale'], dtype=np.int64).squeeze()
-            #cloud_info = np.concatenate( (cloud_binary[:,None], cloud_scale[:,None]), axis=1 )
+            cloud_scale = np.array(f['cloud_scale'], dtype=np.int64).squeeze()
+            cloud_info = np.concatenate( (cloud_binary[:,None], cloud_scale[:,None]), axis=1 )
             cloud_scale = np.array(f['cloud_scale'])  # to prevent dataset problem
-            cloud_info = None
         else:
             cloud_info = None
 
